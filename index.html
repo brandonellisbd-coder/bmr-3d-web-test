@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Bards 3D test, Chapter 1</title>
+<meta name="claude:search" content="A playable test build of Chapter 1 of a music-themed fantasy role-playing game in full 3D, with chunky toy-like characters, a cobbled village and wooden menus. The player creates a hero, picks an instrument, walks around, solves music puzzles and answers music questions in battles. Similar to a cozy low-poly adventure game.">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;700&display=swap">
+<style>
+html,body{margin:0;padding:0;height:100%;background:#4a302a;color:#fff3d9;overflow:hidden;touch-action:none;font:500 17px/1.45 Fredoka,"Trebuchet MS",sans-serif}
+#canvas{display:block;outline:none}
+#cover{position:fixed;inset:0;display:flex;align-items:center;justify-content:flex-start;padding:24px clamp(24px,8vw,120px);box-sizing:border-box;background:#7fbf5a url(cover.jpg) 70% center/cover}
+#cover>div{box-sizing:border-box;width:min(400px,100%);padding:26px 28px 30px;background:#4a302a;border:10px solid #96593a;border-radius:18px;box-shadow:0 7px 0 #5b3326,0 16px 30px #2a140e66;text-align:center}
+@media(max-aspect-ratio:1/1){#cover{align-items:flex-end;justify-content:center}}
+h1{margin:0 0 8px;font-size:34px;font-weight:700;line-height:1.05;color:#ffd35c}
+p{margin:0}
+#bar{height:14px;border-radius:7px;background:#2f1d1a;margin-top:16px;overflow:hidden}
+#bar i{display:block;height:100%;width:0;background:#6db258;border-radius:7px}
+#go{margin-top:18px;width:100%;min-height:54px;font:inherit;font-size:22px;font-weight:700;color:#fff3d9;background:#5d9e4c;border:0;border-top:3px solid #8cc96a;border-radius:14px;box-shadow:0 6px 0 #35642f;cursor:pointer}
+#go:hover{background:#6db258}#go:focus-visible{outline:3px solid #ffd35c;outline-offset:3px}
+#go[hidden]{display:none}
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="0">This game needs a browser with canvas support.</canvas>
+<div id="cover"><div>
+<h1>Bards of the Melodic Realm</h1>
+<p id="say">Loading the 3D test of Chapter 1…</p>
+<div id="bar"><i></i></div>
+<button id="go" hidden>Play</button>
+</div></div>
+<script>
+// Keep this test's saves in a store of their own. The current game can be served from the same
+// address, and the two would otherwise share one store and could overwrite each other's saves.
+{ const open = IDBFactory.prototype.open; IDBFactory.prototype.open = function (name, ...rest) { return open.call(this, 'bmr3d' + name, ...rest); }; }
+</script>
+<script src="engine.js"></script>
+<script>
+{
+const say = document.getElementById('say'), fill = document.querySelector('#bar i'), go = document.getElementById('go');
+const FILES = { 'index.wasm': ['engine.bin', 9392412], 'index.pck': ['game.bin', 21757765] };
+const SIZES = { 'index.wasm': 37685705, 'index.pck': 25649000 };
+const got = {};
+const fail = (e) => { console.error(e); say.textContent = 'This device could not start the test: ' + (e && e.message || e); };
+
+// The big files are stored compressed; unpack them while they download.
+async function load(name) {
+	const [file, size] = FILES[name];
+	const r = await fetch(file);
+	if (!r.ok) throw new Error('download failed (' + r.status + ')');
+	const reader = r.body.getReader();
+	const parts = [];
+	got[name] = 0;
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		parts.push(value);
+		got[name] += value.length;
+		const all = Object.values(FILES).reduce((a, f) => a + f[1], 0);
+		const now = Object.values(got).reduce((a, b) => a + b, 0);
+		fill.style.width = Math.min(100, 100 * now / all) + '%';
+	}
+	let data = new Blob(parts);
+	const head = new Uint8Array(await data.slice(0, 2).arrayBuffer());
+	if (head[0] === 0x1f && head[1] === 0x8b) data = await new Response(data.stream().pipeThrough(new DecompressionStream('gzip'))).blob();
+	return data;
+}
+
+(async () => {
+	const missing = Engine.getMissingFeatures({ threads: false });
+	if (missing.length) throw new Error('missing ' + missing.join(', '));
+	const [wasm, pck] = await Promise.all([load('index.wasm'), load('index.pck')]);
+	const ready = { 'index.wasm': new Blob([wasm], { type: 'application/wasm' }), 'index.pck': pck };
+	const plain = window.fetch.bind(window);
+	window.fetch = (url, o) => {
+		const name = String(url && url.url || url).split('/').pop().split('?')[0];
+		return ready[name] ? Promise.resolve(new Response(ready[name], { headers: { 'Content-Type': ready[name].type || 'application/octet-stream' } })) : plain(url, o);
+	};
+	say.textContent = 'Ready. Sound comes on when you press Play.';
+	go.hidden = false;
+	go.onclick = async () => {
+		go.hidden = true;
+		say.textContent = 'Starting…';
+		const engine = new Engine({ args: [], canvasResizePolicy: 2, executable: 'index', experimentalVK: true, fileSizes: SIZES, focusCanvas: true, gdextensionLibs: [] });
+		try {
+			await engine.startGame({});
+			document.getElementById('cover').remove();
+		} catch (e) { fail(e); }
+	};
+})().catch(fail);
+}
+</script>
+</body>
+</html>
